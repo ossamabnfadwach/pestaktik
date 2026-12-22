@@ -3,13 +3,25 @@ import 'package:image_picker/image_picker.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-void main() => runApp(const MaterialApp(home: Home()));
+const bg = Color(0xFF070E1F), panel = Color(0xFF111C36);
+const gold = Color(0xFFD9B66F), blue = Color(0xFF3563F2);
+
+void main() => runApp(MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        brightness: Brightness.dark,
+        scaffoldBackgroundColor: bg,
+        colorScheme: const ColorScheme.dark(primary: gold, surface: panel),
+      ),
+      builder: (c, child) =>
+          Directionality(textDirection: TextDirection.rtl, child: child!),
+      home: const Home(),
+    ));
 
 class Player {
   Player(this.name, this.position, this.rating);
-  final String name, position;
-  final int rating;
-  String get data => '$name|$position|$rating';
+  String name, position;
+  int rating;
 }
 
 const similar = {
@@ -28,39 +40,34 @@ const similar = {
   'CF': ['SS'],
 };
 
-const formations = {
-  '4-3-3': ['GK', 'LB', 'CB', 'CB', 'RB', 'DMF', 'CMF', 'CMF', 'LWF', 'CF', 'RWF'],
-  '4-4-2': ['GK', 'LB', 'CB', 'CB', 'RB', 'LMF', 'CMF', 'CMF', 'RMF', 'CF', 'CF'],
-  '4-2-3-1': ['GK', 'LB', 'CB', 'CB', 'RB', 'DMF', 'DMF', 'LMF', 'AMF', 'RMF', 'CF'],
+// position, x, y on the pitch
+const back = [
+  ('GK', 0.0, 0.96), ('LB', -0.9, 0.45), ('CB', -0.32, 0.58),
+  ('CB', 0.32, 0.58), ('RB', 0.9, 0.45),
+];
+const formations = <String, List<(String, double, double)>>{
+  '4-3-3': [...back, ('DMF', 0, 0.18), ('CMF', -0.55, -0.12), ('CMF', 0.55, -0.12),
+    ('LWF', -0.85, -0.65), ('CF', 0, -0.85), ('RWF', 0.85, -0.65)],
+  '4-4-2': [...back, ('LMF', -0.9, -0.2), ('CMF', -0.32, 0.05), ('CMF', 0.32, 0.05),
+    ('RMF', 0.9, -0.2), ('CF', -0.35, -0.75), ('CF', 0.35, -0.75)],
+  '4-2-3-1': [...back, ('DMF', -0.35, 0.15), ('DMF', 0.35, 0.15), ('LMF', -0.85, -0.35),
+    ('AMF', 0, -0.35), ('RMF', 0.85, -0.35), ('CF', 0, -0.85)],
 };
 
-Player? parse(String text) {
-  final lines = text.split('\n').map((l) => l.trim()).toList();
-  final p = lines.indexWhere(similar.containsKey);
-  if (p < 0 || p + 1 >= lines.length) return null;
-  for (final l in lines) {
-    final n = int.tryParse(l);
-    if (n != null && n >= 40 && n <= 120) {
-      return Player(lines[p + 1], lines[p], n);
-    }
-  }
-  return null;
-}
-
-// Players out of their position lose 5 points
-(List<Player?>, int) lineup(List<String> slots, List<Player> squad) {
+(List<Player?>, int) lineup(String f, List<Player> squad) {
+  final slots = formations[f]!;
   final options = <(int, int, Player)>[];
   for (var i = 0; i < slots.length; i++) {
     for (final p in squad) {
-      if (p.position == slots[i]) {
+      if (p.position == slots[i].$1) {
         options.add((p.rating, i, p));
-      } else if (similar[slots[i]]!.contains(p.position)) {
+      } else if (similar[slots[i].$1]!.contains(p.position)) {
         options.add((p.rating - 5, i, p));
       }
     }
   }
   options.sort((a, b) => b.$1.compareTo(a.$1));
-  final team = List<Player?>.filled(slots.length, null);
+  final team = List<Player?>.filled(11, null);
   final used = <String>{};
   var total = 0;
   for (final (score, i, p) in options) {
@@ -73,6 +80,17 @@ Player? parse(String text) {
   return (team, total);
 }
 
+Player? parse(String text) {
+  final lines = text.split('\n').map((l) => l.trim()).toList();
+  final p = lines.indexWhere(similar.containsKey);
+  if (p < 0 || p + 1 >= lines.length) return null;
+  for (final l in lines) {
+    final n = int.tryParse(l);
+    if (n != null && n >= 40 && n <= 120) return Player(lines[p + 1], lines[p], n);
+  }
+  return null;
+}
+
 class Home extends StatefulWidget {
   const Home({super.key});
   @override
@@ -81,21 +99,25 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> {
   List<Player> squad = [];
+  int tab = 0;
+  String? chosen;
+  bool busy = false;
+
+  String get best => formations.keys.reduce(
+      (a, b) => lineup(b, squad).$2 > lineup(a, squad).$2 ? b : a);
+  String get formation => chosen ?? best;
+  int get filled => lineup(formation, squad).$1.whereType<Player>().length;
 
   @override
   void initState() {
     super.initState();
-    load();
-  }
-
-  Future<void> load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getStringList('squad') ?? [];
-    setState(() {
-      squad = saved.map((s) {
-        final v = s.split('|');
-        return Player(v[0], v[1], int.parse(v[2]));
-      }).toList();
+    SharedPreferences.getInstance().then((prefs) {
+      setState(() {
+        squad = (prefs.getStringList('squad') ?? []).map((s) {
+          final v = s.split('|');
+          return Player(v[0], v[1], int.parse(v[2]));
+        }).toList();
+      });
     });
   }
 
@@ -103,88 +125,240 @@ class _HomeState extends State<Home> {
     squad.sort((a, b) => b.rating.compareTo(a.rating));
     setState(() {});
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList('squad', squad.map((p) => p.data).toList());
+    await prefs.setStringList('squad',
+        squad.map((p) => '${p.name}|${p.position}|${p.rating}').toList());
   }
 
-  Future<void> pick() async {
+  void say(String m) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+
+  Future<void> scan() async {
     final images = await ImagePicker().pickMultiImage();
     if (images.isEmpty) return;
+    setState(() => busy = true);
     final reader = TextRecognizer(script: TextRecognitionScript.latin);
-    var failed = 0;
+    var added = 0, failed = 0;
     for (final img in images) {
-      final result =
-          await reader.processImage(InputImage.fromFilePath(img.path));
-      final player = parse(result.text);
-      if (player == null) {
+      final r = await reader.processImage(InputImage.fromFilePath(img.path));
+      final p = parse(r.text);
+      if (p == null) {
         failed++;
-      } else if (!squad.any((p) => p.data == player.data)) {
-        squad.add(player);
+      } else if (!squad.any((s) => s.name == p.name && s.rating == p.rating)) {
+        squad.add(p);
+        added++;
       }
     }
     await reader.close();
+    busy = false;
     await save();
-    if (mounted && failed > 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('ما تقراوش $failed ديال البطاقات')));
-    }
+    if (mounted) say('تزادو $added، ما تقراوش $failed');
   }
 
-  Widget team() {
-    var name = '';
-    var slots = <String>[];
-    var players = <Player?>[];
-    var best = -1;
-    for (final f in formations.entries) {
-      final (t, total) = lineup(f.value, squad);
-      if (total > best) {
-        best = total;
-        name = f.key;
-        slots = f.value;
-        players = t;
-      }
-    }
-    return ListView(children: [
-      ListTile(title: Text('أحسن تشكيلة: $name')),
-      for (var i = 0; i < slots.length; i++)
-        ListTile(
-          leading: CircleAvatar(child: Text(slots[i])),
-          title: Text(players[i]?.name ?? 'خاوي'),
-          trailing: Text('${players[i]?.rating ?? ''}'),
+  Future<void> edit([Player? p]) async {
+    final name = TextEditingController(text: p?.name);
+    final rating = TextEditingController(text: p?.rating.toString());
+    var pos = p?.position ?? 'CF';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, update) => AlertDialog(
+          title: const Text('معلومات اللاعب'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextField(controller: name, decoration: const InputDecoration(labelText: 'السمية')),
+              TextField(controller: rating, keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'التقييم')),
+              DropdownButton<String>(
+                value: pos,
+                isExpanded: true,
+                items: [for (final k in similar.keys) DropdownMenuItem(value: k, child: Text(k))],
+                onChanged: (v) => update(() => pos = v!),
+              ),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('حفظ')),
+          ],
         ),
-    ]);
+      ),
+    );
+    final n = int.tryParse(rating.text);
+    if (ok != true || n == null || name.text.trim().isEmpty) return;
+    final clean = name.text.trim().replaceAll('|', '');
+    if (p == null) {
+      squad.add(Player(clean, pos, n));
+    } else {
+      p.name = clean;
+      p.position = pos;
+      p.rating = n;
+    }
+    await save();
+  }
+
+  Widget box(Widget child) => Container(
+        padding: const EdgeInsets.all(16),
+        margin: const EdgeInsets.only(bottom: 12),
+        decoration: BoxDecoration(
+            color: panel,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: Colors.white12)),
+        child: child,
+      );
+
+  Widget button(String text, IconData icon, VoidCallback tap) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: FilledButton.icon(
+          style: FilledButton.styleFrom(
+              backgroundColor: blue,
+              foregroundColor: Colors.white,
+              minimumSize: const Size.fromHeight(54)),
+          onPressed: tap,
+          icon: Icon(icon),
+          label: Text(text),
+        ),
+      );
+
+  Widget stat(String value, String label) => Expanded(
+        child: box(Column(children: [
+          Text(value, style: const TextStyle(fontSize: 28, color: gold, fontWeight: FontWeight.bold)),
+          Text(label, style: const TextStyle(fontSize: 12)),
+        ])),
+      );
+
+  Widget playerTile(Player p) => box(ListTile(
+        contentPadding: EdgeInsets.zero,
+        onTap: () => edit(p),
+        leading: CircleAvatar(backgroundColor: gold, foregroundColor: bg, child: Text('${p.rating}')),
+        title: Text(p.name),
+        subtitle: Text(p.position),
+        trailing: IconButton(
+            icon: const Icon(Icons.delete_outline),
+            onPressed: () {
+              squad.remove(p);
+              save();
+            }),
+      ));
+
+  Widget token(String pos, Player? p) => SizedBox(
+        width: 66,
+        child: GestureDetector(
+          onTap: p == null ? null : () => edit(p),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            CircleAvatar(
+              radius: 19,
+              backgroundColor: p == null ? Colors.black38 : gold,
+              foregroundColor: p == null ? Colors.white : bg,
+              child: Text(p == null ? '+' : '${p.rating}'),
+            ),
+            Text(p?.name.split(' ').last ?? pos,
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)),
+          ]),
+        ),
+      );
+
+  List<Widget> home() => [
+        box(Column(children: [
+          const Icon(Icons.sports_soccer, size: 56, color: gold),
+          Text(formation, textDirection: TextDirection.ltr,
+              style: const TextStyle(fontSize: 46, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 12),
+          button('ابنِ تشكيلتك', Icons.stadium, () => setState(() => tab = 3)),
+        ])),
+        Row(children: [
+          stat('${squad.length}', 'اللاعبين'),
+          const SizedBox(width: 8),
+          stat('$filled/11', 'جاهزية الفريق'),
+        ]),
+        box(LinearProgressIndicator(value: filled / 11, minHeight: 10)),
+        button('ماسح البطاقات', Icons.document_scanner, () => setState(() => tab = 2)),
+      ];
+
+  List<Widget> pitch() {
+    final team = lineup(formation, squad).$1;
+    final bench = squad.where((p) => !team.contains(p));
+    return [
+      Wrap(spacing: 8, children: [
+        for (final f in [null, ...formations.keys])
+          ChoiceChip(
+            label: Text(f ?? 'تلقائي', textDirection: f == null ? null : TextDirection.ltr),
+            selected: chosen == f,
+            onSelected: (_) => setState(() => chosen = f),
+          ),
+      ]),
+      const SizedBox(height: 12),
+      Container(
+        height: 480,
+        padding: const EdgeInsets.all(6),
+        decoration: BoxDecoration(
+            color: const Color(0xFF123F34),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: Colors.white38, width: 2)),
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: Stack(children: [
+            const Center(child: Divider(color: Colors.white30)),
+            Center(
+              child: Container(
+                width: 110, height: 110,
+                decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white30)),
+              ),
+            ),
+            for (final (i, s) in formations[formation]!.indexed)
+              Align(alignment: Alignment(s.$2, s.$3), child: token(s.$1, team[i])),
+          ]),
+        ),
+      ),
+      const Padding(padding: EdgeInsets.all(12), child: Text('الاحتياط', style: TextStyle(color: gold))),
+      ...bench.map(playerTile),
+    ];
   }
 
   @override
-  Widget build(BuildContext context) => DefaultTabController(
-        length: 2,
-        child: Scaffold(
-          appBar: AppBar(
-            title: Text('PEStaktik (${squad.length})'),
-            bottom: const TabBar(
-                tabs: [Tab(text: 'اللاعبين'), Tab(text: 'التشكيلة')]),
-          ),
-          body: TabBarView(children: [
-            ListView(children: [
-              for (final p in squad)
-                ListTile(
-                  leading: CircleAvatar(child: Text('${p.rating}')),
-                  title: Text(p.name),
-                  subtitle: Text(p.position),
-                  trailing: IconButton(
-                    icon: const Icon(Icons.delete),
-                    onPressed: () {
-                      squad.remove(p);
-                      save();
-                    },
-                  ),
-                ),
-            ]),
-            team(),
-          ]),
-          floatingActionButton: FloatingActionButton(
-            onPressed: pick,
-            child: const Icon(Icons.add_photo_alternate),
-          ),
+  Widget build(BuildContext context) {
+    final pages = [
+      home(),
+      [
+        button('زيد لاعب بيدك', Icons.person_add, () => edit()),
+        ...squad.map(playerTile),
+      ],
+      [
+        box(const Text('اختار صور بطاقات اللاعبين، ومن بعد صحح أي غلط فقسم «لاعبو فريقي».')),
+        button('اختار البطاقات', Icons.add_photo_alternate, scan),
+        if (busy) const Center(child: CircularProgressIndicator()),
+      ],
+      pitch(),
+      [
+        button('مسح الفريق كامل', Icons.delete_forever, () {
+          squad.clear();
+          save();
+          say('تمسح الفريق');
+        }),
+      ],
+    ];
+    const tabs = [
+      (Icons.dashboard, 'الرئيسية'),
+      (Icons.style, 'لاعبو فريقي'),
+      (Icons.document_scanner, 'الماسح'),
+      (Icons.stadium, 'التشكيلة'),
+      (Icons.settings, 'الإعدادات'),
+    ];
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: bg,
+        centerTitle: true,
+        title: const Text.rich(
+          TextSpan(text: 'PES', children: [TextSpan(text: 'taktik', style: TextStyle(color: gold))]),
+          textDirection: TextDirection.ltr,
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 26),
         ),
-      );
+      ),
+      body: ListView(key: ValueKey(tab), padding: const EdgeInsets.all(16), children: pages[tab]),
+      bottomNavigationBar: NavigationBar(
+        backgroundColor: panel,
+        selectedIndex: tab,
+        onDestinationSelected: (i) => setState(() => tab = i),
+        destinations: [for (final t in tabs) NavigationDestination(icon: Icon(t.$1), label: t.$2)],
+      ),
+    );
+  }
 }
