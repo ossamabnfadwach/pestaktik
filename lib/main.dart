@@ -80,15 +80,25 @@ const formations = <String, List<(String, double, double)>>{
   return (team, total);
 }
 
-Player? parse(String text) {
-  final lines = text.split('\n').map((l) => l.trim()).toList();
-  final p = lines.indexWhere(similar.containsKey);
-  if (p < 0 || p + 1 >= lines.length) return null;
-  for (final l in lines) {
-    final n = int.tryParse(l);
-    if (n != null && n >= 40 && n <= 120) return Player(lines[p + 1], lines[p], n);
+Player? parse(RecognizedText result) {
+  final lines = [for (final b in result.blocks) ...b.lines];
+  lines.sort((a, b) => b.boundingBox.height.compareTo(a.boundingBox.height));
+  final word = RegExp(r"^\p{L}[\p{L} .'-]{2,}$", unicode: true);
+  String? name, position;
+  int? rating;
+  for (final line in lines) {
+    final t = line.text.trim();
+    final n = int.tryParse(t);
+    if (n != null && n >= 40 && n <= 120) {
+      rating ??= n;
+    } else if (similar.containsKey(t)) {
+      position ??= t;
+    } else if (word.hasMatch(t)) {
+      name ??= t;
+    }
   }
-  return null;
+  if (name == null || position == null || rating == null) return null;
+  return Player(name, position, rating);
 }
 
 class Home extends StatefulWidget {
@@ -140,7 +150,7 @@ class _HomeState extends State<Home> {
     var added = 0, failed = 0;
     for (final img in images) {
       final r = await reader.processImage(InputImage.fromFilePath(img.path));
-      final p = parse(r.text);
+      final p = parse(r);
       if (p == null) {
         failed++;
       } else if (!squad.any((s) => s.name == p.name && s.rating == p.rating)) {
