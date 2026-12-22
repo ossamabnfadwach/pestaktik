@@ -8,6 +8,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 const bg = Color(0xFF070E1F), panel = Color(0xFF111C36);
 const gold = Color(0xFFD9B66F), blue = Color(0xFF3563F2);
 
+final lang = ValueNotifier<String>('ar');
+String tr(String ar, String fr, String en) =>
+    lang.value == 'fr' ? fr : lang.value == 'en' ? en : ar;
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setPreferredOrientations(
@@ -20,8 +24,12 @@ void main() {
       scaffoldBackgroundColor: bg,
       colorScheme: const ColorScheme.dark(primary: gold, surface: panel),
     ),
-    builder: (c, child) =>
-        Directionality(textDirection: TextDirection.rtl, child: child!),
+    builder: (c, child) => ValueListenableBuilder<String>(
+      valueListenable: lang,
+      builder: (_, l, __) => Directionality(
+          textDirection: l == 'ar' ? TextDirection.rtl : TextDirection.ltr,
+          child: child!),
+    ),
     home: const Home(),
   ));
 }
@@ -179,6 +187,7 @@ class _HomeState extends State<Home> {
   void initState() {
     super.initState();
     SharedPreferences.getInstance().then((prefs) {
+      lang.value = prefs.getString('lang') ?? 'ar';
       setState(() {
         squad = (prefs.getStringList('squad') ?? []).map((s) {
           final v = s.split('|');
@@ -186,6 +195,13 @@ class _HomeState extends State<Home> {
         }).toList();
       });
     });
+  }
+
+  Future<void> setLang(String code) async {
+    lang.value = code;
+    setState(() {});
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('lang', code);
   }
 
   Future<void> save() async {
@@ -216,8 +232,10 @@ class _HomeState extends State<Home> {
     busy = false;
     await save();
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تزادو $added، ما تقراوش $failed')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('تزادو $added، ما تقراوش $failed',
+              'Ajoutés : $added, non lus : $failed',
+              'Added: $added, not read: $failed'))));
     }
   }
 
@@ -231,9 +249,10 @@ class _HomeState extends State<Home> {
         builder: (c, update) => AlertDialog(
           scrollable: true,
           content: Column(children: [
-            TextField(controller: name, decoration: const InputDecoration(labelText: 'السمية')),
+            TextField(controller: name,
+                decoration: InputDecoration(labelText: tr('السمية', 'Nom', 'Name'))),
             TextField(controller: rating, keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'التقييم')),
+                decoration: InputDecoration(labelText: tr('التقييم', 'Note', 'Rating'))),
             DropdownButton<String>(
               value: pos,
               isExpanded: true,
@@ -242,7 +261,9 @@ class _HomeState extends State<Home> {
             ),
           ]),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('حفظ')),
+            TextButton(
+                onPressed: () => Navigator.pop(c, true),
+                child: Text(tr('حفظ', 'Enregistrer', 'Save'))),
           ],
         ),
       ),
@@ -297,12 +318,14 @@ class _HomeState extends State<Home> {
           Wrap(spacing: 4, children: [
             for (final f in [null, ...formations.keys])
               ChoiceChip(
-                label: Text(f ?? 'تلقائي', textDirection: f == null ? null : TextDirection.ltr),
+                label: Text(f ?? tr('تلقائي', 'Auto', 'Auto'),
+                    textDirection: f == null ? null : TextDirection.ltr),
                 selected: chosen == f,
                 onSelected: (_) => setState(() => chosen = f),
               ),
           ]),
-          const Text('الاحتياط', style: TextStyle(color: gold)),
+          Text(tr('الاحتياط', 'Remplaçants', 'Substitutes'),
+              style: const TextStyle(color: gold)),
           const SizedBox(height: 6),
           grid(squad.where((p) => !team.contains(p)).toList()),
         ]),
@@ -351,34 +374,60 @@ class _HomeState extends State<Home> {
               child: Text('PEStaktik',
                   textDirection: TextDirection.ltr,
                   style: TextStyle(fontSize: 36, color: gold, fontWeight: FontWeight.bold))),
-          Center(child: Text('اللاعبين: ${squad.length}  •  جاهزية الفريق: $filled/11')),
-          button('ماسح البطاقات', Icons.document_scanner, () => setState(() => tab = 2)),
-          button('ابنِ تشكيلتك', Icons.stadium, () => setState(() => tab = 3)),
+          Center(
+              child: Text(tr(
+                  'اللاعبين: ${squad.length}  •  جاهزية الفريق: $filled/11',
+                  'Joueurs : ${squad.length}  •  Équipe prête : $filled/11',
+                  'Players: ${squad.length}  •  Team ready: $filled/11'))),
+          button(tr('ماسح البطاقات', 'Scanner de cartes', 'Card scanner'),
+              Icons.document_scanner, () => setState(() => tab = 2)),
+          button(tr('ابنِ تشكيلتك', 'Créer ta formation', 'Build your lineup'),
+              Icons.stadium, () => setState(() => tab = 3)),
         ]),
       1 => page([
-          button('زيد لاعب بيدك', Icons.person_add, () => edit()),
-          const Text('ضغطة: تعديل  •  ضغطة طويلة: مسح'),
+          button(tr('زيد لاعب بيدك', 'Ajouter un joueur', 'Add a player'),
+              Icons.person_add, () => edit()),
+          Text(tr('ضغطة: تعديل  •  ضغطة طويلة: مسح',
+              'Appui : modifier  •  Appui long : supprimer',
+              'Tap: edit  •  Long press: delete')),
           const SizedBox(height: 8),
           grid(squad),
         ]),
       2 => page([
-          button('اختار البطاقات', Icons.add_photo_alternate, scan),
+          button(tr('اختار البطاقات', 'Choisir les cartes', 'Choose cards'),
+              Icons.add_photo_alternate, scan),
           if (busy) const Center(child: CircularProgressIndicator()),
         ]),
       3 => pitch(),
       _ => page([
-          button('مسح الفريق كامل', Icons.delete_forever, () {
+          Text(tr('اللغة', 'Langue', 'Language'),
+              style: const TextStyle(color: gold, fontSize: 18)),
+          Wrap(spacing: 8, children: [
+            for (final (code, label) in const [
+              ('ar', 'العربية'),
+              ('fr', 'Français'),
+              ('en', 'English'),
+            ])
+              ChoiceChip(
+                label: Text(label),
+                selected: lang.value == code,
+                onSelected: (_) => setLang(code),
+              ),
+          ]),
+          const SizedBox(height: 12),
+          button(tr('مسح الفريق كامل', 'Supprimer toute l’équipe', 'Delete the whole team'),
+              Icons.delete_forever, () {
             squad.clear();
             save();
           }),
         ]),
     };
-    const tabs = [
-      (Icons.dashboard, 'الرئيسية'),
-      (Icons.style, 'فريقي'),
-      (Icons.document_scanner, 'الماسح'),
-      (Icons.stadium, 'التشكيلة'),
-      (Icons.settings, 'الإعدادات'),
+    final tabs = [
+      (Icons.dashboard, tr('الرئيسية', 'Accueil', 'Home')),
+      (Icons.style, tr('فريقي', 'Équipe', 'My team')),
+      (Icons.document_scanner, tr('الماسح', 'Scanner', 'Scanner')),
+      (Icons.stadium, tr('التشكيلة', 'Formation', 'Lineup')),
+      (Icons.settings, tr('الإعدادات', 'Réglages', 'Settings')),
     ];
     return Scaffold(
       body: SafeArea(
