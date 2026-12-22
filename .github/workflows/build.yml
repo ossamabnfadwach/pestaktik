@@ -13,7 +13,7 @@ jobs:
         with:
           channel: stable
       - run: flutter create . --platforms=android --project-name pestaktik
-      - run: flutter pub add image_picker google_mlkit_text_recognition
+      - run: flutter pub add image_picker google_mlkit_text_recognition shared_preferences
       - run: flutter build apk --debug
       - uses: actions/upload-artifact@v4
         with:
