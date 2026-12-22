@@ -71,9 +71,9 @@ const formations = <String, List<(String, double, double)>>{
   final used = <String>{};
   var total = 0;
   for (final (score, i, p) in options) {
-    if (team[i] == null && !used.contains(p.name)) {
+  if (team[i] == null && !used.contains(p.name.toLowerCase().replaceAll('é', 'e'))) {
       team[i] = p;
-      used.add(p.name);
+      used.add(p.name.toLowerCase().replaceAll('é', 'e'));
       total += 1000 + score;
     }
   }
