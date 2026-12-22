@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -6,22 +8,29 @@ import 'package:shared_preferences/shared_preferences.dart';
 const bg = Color(0xFF070E1F), panel = Color(0xFF111C36);
 const gold = Color(0xFFD9B66F), blue = Color(0xFF3563F2);
 
-void main() => runApp(MaterialApp(
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: bg,
-        colorScheme: const ColorScheme.dark(primary: gold, surface: panel),
-      ),
-      builder: (c, child) =>
-          Directionality(textDirection: TextDirection.rtl, child: child!),
-      home: const Home(),
-    ));
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setPreferredOrientations(
+      [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+  runApp(MaterialApp(
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(
+      brightness: Brightness.dark,
+      scaffoldBackgroundColor: bg,
+      colorScheme: const ColorScheme.dark(primary: gold, surface: panel),
+    ),
+    builder: (c, child) =>
+        Directionality(textDirection: TextDirection.rtl, child: child!),
+    home: const Home(),
+  ));
+}
 
 class Player {
-  Player(this.name, this.position, this.rating);
-  String name, position;
+  Player(this.name, this.position, this.rating, [this.image = '']);
+  String name, position, image;
   int rating;
+  String get key => name.toLowerCase().replaceAll('é', 'e');
 }
 
 const similar = {
@@ -40,7 +49,6 @@ const similar = {
   'CF': ['SS'],
 };
 
-// position, x, y on the pitch
 const back = [
   ('GK', 0.0, 0.96), ('LB', -0.9, 0.45), ('CB', -0.32, 0.58),
   ('CB', 0.32, 0.58), ('RB', 0.9, 0.45),
@@ -71,16 +79,16 @@ const formations = <String, List<(String, double, double)>>{
   final used = <String>{};
   var total = 0;
   for (final (score, i, p) in options) {
-  if (team[i] == null && !used.contains(p.name.toLowerCase().replaceAll('é', 'e'))) {
+    if (team[i] == null && !used.contains(p.key)) {
       team[i] = p;
-      used.add(p.name.toLowerCase().replaceAll('é', 'e'));
+      used.add(p.key);
       total += 1000 + score;
     }
   }
   return (team, total);
 }
 
-Player? parse(RecognizedText result) {
+Player? parse(RecognizedText result, String image) {
   final lines = [for (final b in result.blocks) ...b.lines];
   lines.sort((a, b) => b.boundingBox.height.compareTo(a.boundingBox.height));
   final word = RegExp(r"^\p{L}[\p{L} .'-]{2,}$", unicode: true);
@@ -98,7 +106,57 @@ Player? parse(RecognizedText result) {
     }
   }
   if (name == null || position == null || rating == null) return null;
-  return Player(name, position, rating);
+  return Player(name, position, rating, image);
+}
+
+class PlayerCard extends StatelessWidget {
+  const PlayerCard(this.position, this.player, {super.key});
+  final String position;
+  final Player? player;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = player;
+    const dark = TextStyle(color: bg, fontSize: 9, fontWeight: FontWeight.bold);
+    return Container(
+      width: 56,
+      height: 68,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: p == null ? Colors.black45 : null,
+        gradient: p == null
+            ? null
+            : LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: p.rating >= 90
+                    ? const [Color(0xFFFFE7A8), gold]
+                    : const [Color(0xFF9CC4FF), blue]),
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: Colors.white38),
+      ),
+      child: p == null
+          ? Center(child: Text('+\n$position', textAlign: TextAlign.center))
+          : Column(children: [
+              Text('${p.rating} ${p.position}', style: dark, textDirection: TextDirection.ltr),
+              Expanded(
+                child: ClipRect(
+                  child: Transform.scale(
+                    scale: 2.4,
+                    alignment: const Alignment(-0.9, -0.9),
+                    child: Image.file(File(p.image),
+                        width: 56,
+                        fit: BoxFit.cover,
+                        alignment: Alignment.topLeft,
+                        errorBuilder: (_, __, ___) =>
+                            const Icon(Icons.person, color: bg, size: 16)),
+                  ),
+                ),
+              ),
+              Text(p.name.split(' ').last, style: dark, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ]),
+    );
+  }
 }
 
 class Home extends StatefulWidget {
@@ -116,7 +174,6 @@ class _HomeState extends State<Home> {
   String get best => formations.keys.reduce(
       (a, b) => lineup(b, squad).$2 > lineup(a, squad).$2 ? b : a);
   String get formation => chosen ?? best;
-  int get filled => lineup(formation, squad).$1.whereType<Player>().length;
 
   @override
   void initState() {
@@ -125,7 +182,7 @@ class _HomeState extends State<Home> {
       setState(() {
         squad = (prefs.getStringList('squad') ?? []).map((s) {
           final v = s.split('|');
-          return Player(v[0], v[1], int.parse(v[2]));
+          return Player(v[0], v[1], int.parse(v[2]), v.length > 3 ? v[3] : '');
         }).toList();
       });
     });
@@ -136,11 +193,8 @@ class _HomeState extends State<Home> {
     setState(() {});
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList('squad',
-        squad.map((p) => '${p.name}|${p.position}|${p.rating}').toList());
+        squad.map((p) => '${p.name}|${p.position}|${p.rating}|${p.image}').toList());
   }
-
-  void say(String m) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
 
   Future<void> scan() async {
     final images = await ImagePicker().pickMultiImage();
@@ -150,10 +204,10 @@ class _HomeState extends State<Home> {
     var added = 0, failed = 0;
     for (final img in images) {
       final r = await reader.processImage(InputImage.fromFilePath(img.path));
-      final p = parse(r);
+      final p = parse(r, img.path);
       if (p == null) {
         failed++;
-      } else if (!squad.any((s) => s.name == p.name && s.rating == p.rating)) {
+      } else if (!squad.any((s) => s.key == p.key && s.rating == p.rating)) {
         squad.add(p);
         added++;
       }
@@ -161,7 +215,10 @@ class _HomeState extends State<Home> {
     await reader.close();
     busy = false;
     await save();
-    if (mounted) say('تزادو $added، ما تقراوش $failed');
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تزادو $added، ما تقراوش $failed')));
+    }
   }
 
   Future<void> edit([Player? p]) async {
@@ -172,20 +229,18 @@ class _HomeState extends State<Home> {
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, update) => AlertDialog(
-          title: const Text('معلومات اللاعب'),
-          content: SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              TextField(controller: name, decoration: const InputDecoration(labelText: 'السمية')),
-              TextField(controller: rating, keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'التقييم')),
-              DropdownButton<String>(
-                value: pos,
-                isExpanded: true,
-                items: [for (final k in similar.keys) DropdownMenuItem(value: k, child: Text(k))],
-                onChanged: (v) => update(() => pos = v!),
-              ),
-            ]),
-          ),
+          scrollable: true,
+          content: Column(children: [
+            TextField(controller: name, decoration: const InputDecoration(labelText: 'السمية')),
+            TextField(controller: rating, keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'التقييم')),
+            DropdownButton<String>(
+              value: pos,
+              isExpanded: true,
+              items: [for (final k in similar.keys) DropdownMenuItem(value: k, child: Text(k))],
+              onChanged: (v) => update(() => pos = v!),
+            ),
+          ]),
           actions: [
             TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('حفظ')),
           ],
@@ -193,8 +248,8 @@ class _HomeState extends State<Home> {
       ),
     );
     final n = int.tryParse(rating.text);
-    if (ok != true || n == null || name.text.trim().isEmpty) return;
     final clean = name.text.trim().replaceAll('|', '');
+    if (ok != true || n == null || clean.isEmpty) return;
     if (p == null) {
       squad.add(Player(clean, pos, n));
     } else {
@@ -205,169 +260,147 @@ class _HomeState extends State<Home> {
     await save();
   }
 
-  Widget box(Widget child) => Container(
-        padding: const EdgeInsets.all(16),
-        margin: const EdgeInsets.only(bottom: 12),
-        decoration: BoxDecoration(
-            color: panel,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: Colors.white12)),
-        child: child,
-      );
-
   Widget button(String text, IconData icon, VoidCallback tap) => Padding(
-        padding: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(8),
         child: FilledButton.icon(
           style: FilledButton.styleFrom(
               backgroundColor: blue,
               foregroundColor: Colors.white,
-              minimumSize: const Size.fromHeight(54)),
+              minimumSize: const Size.fromHeight(48)),
           onPressed: tap,
           icon: Icon(icon),
           label: Text(text),
         ),
       );
 
-  Widget stat(String value, String label) => Expanded(
-        child: box(Column(children: [
-          Text(value, style: const TextStyle(fontSize: 28, color: gold, fontWeight: FontWeight.bold)),
-          Text(label, style: const TextStyle(fontSize: 12)),
-        ])),
-      );
-
-  Widget playerTile(Player p) => box(ListTile(
-        contentPadding: EdgeInsets.zero,
-        onTap: () => edit(p),
-        leading: CircleAvatar(backgroundColor: gold, foregroundColor: bg, child: Text('${p.rating}')),
-        title: Text(p.name),
-        subtitle: Text(p.position),
-        trailing: IconButton(
-            icon: const Icon(Icons.delete_outline),
-            onPressed: () {
+  Widget grid(List<Player> players) => Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final p in players)
+          GestureDetector(
+            onTap: () => edit(p),
+            onLongPress: () {
               squad.remove(p);
               save();
-            }),
-      ));
-
-  Widget token(String pos, Player? p) => SizedBox(
-        width: 66,
-        child: GestureDetector(
-          onTap: p == null ? null : () => edit(p),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            CircleAvatar(
-              radius: 19,
-              backgroundColor: p == null ? Colors.black38 : gold,
-              foregroundColor: p == null ? Colors.white : bg,
-              child: Text(p == null ? '+' : '${p.rating}'),
-            ),
-            Text(p?.name.split(' ').last ?? pos,
-                maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)),
-          ]),
-        ),
-      );
-
-  List<Widget> home() => [
-        box(Column(children: [
-          const Icon(Icons.sports_soccer, size: 56, color: gold),
-          Text(formation, textDirection: TextDirection.ltr,
-              style: const TextStyle(fontSize: 46, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 12),
-          button('ابنِ تشكيلتك', Icons.stadium, () => setState(() => tab = 3)),
-        ])),
-        Row(children: [
-          stat('${squad.length}', 'اللاعبين'),
-          const SizedBox(width: 8),
-          stat('$filled/11', 'جاهزية الفريق'),
-        ]),
-        box(LinearProgressIndicator(value: filled / 11, minHeight: 10)),
-        button('ماسح البطاقات', Icons.document_scanner, () => setState(() => tab = 2)),
-      ];
-
-  List<Widget> pitch() {
-    final team = lineup(formation, squad).$1;
-    final bench = squad.where((p) => !team.contains(p));
-    return [
-      Wrap(spacing: 8, children: [
-        for (final f in [null, ...formations.keys])
-          ChoiceChip(
-            label: Text(f ?? 'تلقائي', textDirection: f == null ? null : TextDirection.ltr),
-            selected: chosen == f,
-            onSelected: (_) => setState(() => chosen = f),
+            },
+            child: PlayerCard(p.position, p),
           ),
-      ]),
-      const SizedBox(height: 12),
-      Container(
-        height: 480,
-        padding: const EdgeInsets.all(6),
-        decoration: BoxDecoration(
-            color: const Color(0xFF123F34),
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: Colors.white38, width: 2)),
-        child: Directionality(
-          textDirection: TextDirection.ltr,
-          child: Stack(children: [
-            const Center(child: Divider(color: Colors.white30)),
-            Center(
-              child: Container(
-                width: 110, height: 110,
-                decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white30)),
+      ]);
+
+  Widget page(List<Widget> children) =>
+      ListView(key: ValueKey(tab), padding: const EdgeInsets.all(12), children: children);
+
+  Widget pitch() {
+    final team = lineup(formation, squad).$1;
+    return Row(children: [
+      SizedBox(
+        width: 140,
+        child: ListView(padding: const EdgeInsets.all(8), children: [
+          Wrap(spacing: 4, children: [
+            for (final f in [null, ...formations.keys])
+              ChoiceChip(
+                label: Text(f ?? 'تلقائي', textDirection: f == null ? null : TextDirection.ltr),
+                selected: chosen == f,
+                onSelected: (_) => setState(() => chosen = f),
               ),
-            ),
-            for (final (i, s) in formations[formation]!.indexed)
-              Align(alignment: Alignment(s.$2, s.$3), child: token(s.$1, team[i])),
           ]),
+          const Text('الاحتياط', style: TextStyle(color: gold)),
+          const SizedBox(height: 6),
+          grid(squad.where((p) => !team.contains(p)).toList()),
+        ]),
+      ),
+      Expanded(
+        child: Container(
+          margin: const EdgeInsets.all(6),
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+              gradient: const LinearGradient(colors: [Color(0xFF0E3A2F), Color(0xFF1B5E45)]),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: Colors.white38, width: 2)),
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: Stack(children: [
+              const Center(child: VerticalDivider(color: Colors.white30)),
+              Center(
+                child: Container(
+                  width: 90,
+                  height: 90,
+                  decoration: BoxDecoration(
+                      shape: BoxShape.circle, border: Border.all(color: Colors.white30)),
+                ),
+              ),
+              for (final (i, s) in formations[formation]!.indexed)
+                Align(
+                  alignment: Alignment(-s.$3, s.$2),
+                  child: GestureDetector(
+                    onTap: team[i] == null ? null : () => edit(team[i]),
+                    child: PlayerCard(s.$1, team[i]),
+                  ),
+                ),
+            ]),
+          ),
         ),
       ),
-      const Padding(padding: EdgeInsets.all(12), child: Text('الاحتياط', style: TextStyle(color: gold))),
-      ...bench.map(playerTile),
-    ];
+    ]);
   }
 
   @override
   Widget build(BuildContext context) {
-    final pages = [
-      home(),
-      [
-        button('زيد لاعب بيدك', Icons.person_add, () => edit()),
-        ...squad.map(playerTile),
-      ],
-      [
-        box(const Text('اختار صور بطاقات اللاعبين، ومن بعد صحح أي غلط فقسم «لاعبو فريقي».')),
-        button('اختار البطاقات', Icons.add_photo_alternate, scan),
-        if (busy) const Center(child: CircularProgressIndicator()),
-      ],
-      pitch(),
-      [
-        button('مسح الفريق كامل', Icons.delete_forever, () {
-          squad.clear();
-          save();
-          say('تمسح الفريق');
-        }),
-      ],
-    ];
+    final filled = lineup(formation, squad).$1.whereType<Player>().length;
+    final body = switch (tab) {
+      0 => page([
+          const Center(
+              child: Text('PEStaktik',
+                  textDirection: TextDirection.ltr,
+                  style: TextStyle(fontSize: 36, color: gold, fontWeight: FontWeight.bold))),
+          Center(child: Text('اللاعبين: ${squad.length}  •  جاهزية الفريق: $filled/11')),
+          button('ماسح البطاقات', Icons.document_scanner, () => setState(() => tab = 2)),
+          button('ابنِ تشكيلتك', Icons.stadium, () => setState(() => tab = 3)),
+        ]),
+      1 => page([
+          button('زيد لاعب بيدك', Icons.person_add, () => edit()),
+          const Text('ضغطة: تعديل  •  ضغطة طويلة: مسح'),
+          const SizedBox(height: 8),
+          grid(squad),
+        ]),
+      2 => page([
+          button('اختار البطاقات', Icons.add_photo_alternate, scan),
+          if (busy) const Center(child: CircularProgressIndicator()),
+        ]),
+      3 => pitch(),
+      _ => page([
+          button('مسح الفريق كامل', Icons.delete_forever, () {
+            squad.clear();
+            save();
+          }),
+        ]),
+    };
     const tabs = [
       (Icons.dashboard, 'الرئيسية'),
-      (Icons.style, 'لاعبو فريقي'),
+      (Icons.style, 'فريقي'),
       (Icons.document_scanner, 'الماسح'),
       (Icons.stadium, 'التشكيلة'),
       (Icons.settings, 'الإعدادات'),
     ];
     return Scaffold(
-      appBar: AppBar(
-        backgroundColor: bg,
-        centerTitle: true,
-        title: const Text.rich(
-          TextSpan(text: 'PES', children: [TextSpan(text: 'taktik', style: TextStyle(color: gold))]),
-          textDirection: TextDirection.ltr,
-          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 26),
-        ),
-      ),
-      body: ListView(key: ValueKey(tab), padding: const EdgeInsets.all(16), children: pages[tab]),
-      bottomNavigationBar: NavigationBar(
-        backgroundColor: panel,
-        selectedIndex: tab,
-        onDestinationSelected: (i) => setState(() => tab = i),
-        destinations: [for (final t in tabs) NavigationDestination(icon: Icon(t.$1), label: t.$2)],
+      body: SafeArea(
+        child: Row(children: [
+          Container(
+            width: 72,
+            color: panel,
+            child: Column(children: [
+              for (final (i, t) in tabs.indexed)
+                Expanded(
+                  child: InkWell(
+                    onTap: () => setState(() => tab = i),
+                    child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      Icon(t.$1, color: tab == i ? gold : Colors.white54),
+                      Text(t.$2, style: TextStyle(fontSize: 10, color: tab == i ? gold : Colors.white54)),
+                    ]),
+                  ),
+                ),
+            ]),
+          ),
+          Expanded(child: body),
+        ]),
       ),
     );
   }
