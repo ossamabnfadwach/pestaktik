@@ -1,0 +1,9 @@
+name: pestaktik
+publish_to: none
+environment:
+  sdk: ^3.5.0
+dependencies:
+  flutter:
+    sdk: flutter
+flutter:
+  uses-material-design: true
