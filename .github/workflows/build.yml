@@ -13,6 +13,7 @@ jobs:
         with:
           channel: stable
       - run: flutter create . --platforms=android --project-name pestaktik
+      - run: sed -i 's/android:label="[^"]*"/android:label="ProTaktik"/' android/app/src/main/AndroidManifest.xml
       - run: flutter pub add image_picker google_mlkit_text_recognition shared_preferences
       - run: dart run flutter_launcher_icons
       - run: flutter build apk --debug
@@ -20,4 +21,4 @@ jobs:
         with:
           name: pestaktik-apk
           path: build/app/outputs/flutter-apk/app-debug.apk
-      - run: sed -i 's/android:label="[^"]*"/android:label="ProTaktik"/' android/app/src/main/AndroidManifest.xml
+      
