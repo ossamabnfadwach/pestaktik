@@ -79,7 +79,10 @@ int? penalty(Player p, String slot) {
   if (p.position == slot) return 0;
   if (p.extra.contains(slot)) return 1;
   if (similar[slot]!.contains(p.position)) return 6;
-  return null;
+  if (slot == 'GK' || p.position == 'GK') return null;
+  const attack = ['CF', 'SS', 'LWF', 'RWF', 'AMF'];
+  if (attack.contains(slot) && attack.contains(p.position)) return 10;
+  return 30;
 }
 
 // كيجرب جميع التوزيعات وكيختار أحسن واحد
@@ -152,7 +155,7 @@ class PlayerCard extends StatelessWidget {
     final p = player;
     const dark = TextStyle(color: bg, fontSize: 10, fontWeight: FontWeight.w900, height: 1.2);
     final fit = p == null ? null : penalty(p, slot);
-    final edge = fit == null ? Colors.white38 : fit <= 1 ? good : warn;
+    final edge = fit == null ? Colors.white38 : fit <= 1 ? good : fit <= 6 ? warn : Colors.redAccent;
     return SizedBox(
       width: height * 0.8,
       height: height,
