@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'ui.dart';
 
 const bg = Color(0xFF070E1F), panel = Color(0xFF111C36);
 const gold = Color(0xFFD9B66F), blue = Color(0xFF3563F2);
@@ -634,6 +635,10 @@ class _HomeState extends State<Home> {
       (Icons.stadium, tr('التشكيلة', 'Formation', 'Lineup')),
       (Icons.settings, tr('الإعدادات', 'Réglages', 'Settings')),
     ];
+          return ProShell(tab: tab, onTab: (i) => setState(() => tab = i),
+        body: body, squad: squad, team: team, formation: chosen ?? best,
+        onFormation: (f) => setState(() => chosen = f),
+        onScan: scan, onEdit: edit);
     return Scaffold(
       body: SafeArea(
         child: Row(children: [
