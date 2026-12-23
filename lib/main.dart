@@ -39,6 +39,7 @@ class Player {
   Player(this.name, this.position, this.rating,
       [this.image = '', List<String>? extra])
       : extra = extra ?? [];
+  Map<String, int> stats = {};
   String name, position, image;
   int rating;
   List<String> extra; // مراكز أخرى يقدر يلعب فيها
@@ -85,6 +86,63 @@ int? penalty(Player p, String slot) {
   return 30;
 }
 
+const statNames = [
+  'Offensive Awareness', 'Ball Control', 'Dribbling', 'Tight Possession',
+  'Low Pass', 'Lofted Pass', 'Finishing', 'Heading', 'Speed', 'Acceleration',
+  'Kicking Power', 'Stamina', 'Physical Contact', 'Balance',
+];
+
+// القدرات المهمة فكل مركز
+const keyStats = <String, List<String>>{
+  'CB': ['Heading', 'Physical Contact', 'Speed'],
+  'LB': ['Speed', 'Acceleration', 'Stamina', 'Lofted Pass'],
+  'RB': ['Speed', 'Acceleration', 'Stamina', 'Lofted Pass'],
+  'DMF': ['Physical Contact', 'Stamina', 'Low Pass'],
+  'CMF': ['Low Pass', 'Lofted Pass', 'Stamina', 'Ball Control'],
+  'AMF': ['Low Pass', 'Ball Control', 'Dribbling', 'Tight Possession'],
+  'LMF': ['Speed', 'Stamina', 'Lofted Pass', 'Dribbling'],
+  'RMF': ['Speed', 'Stamina', 'Lofted Pass', 'Dribbling'],
+  'LWF': ['Speed', 'Acceleration', 'Dribbling', 'Tight Possession'],
+  'RWF': ['Speed', 'Acceleration', 'Dribbling', 'Tight Possession'],
+  'SS': ['Offensive Awareness', 'Finishing', 'Dribbling', 'Ball Control'],
+  'CF': ['Offensive Awareness', 'Finishing', 'Kicking Power', 'Physical Contact'],
+};
+
+// قوة اللاعب فهاد المركز: نص التقييم ونص القدرات
+double power(Player p, String slot) {
+  final values = [
+    for (final k in keyStats[slot] ?? const <String>[])
+      if (p.stats[k] != null) p.stats[k]!
+  ];
+  if (values.isEmpty) return p.rating.toDouble();
+  final avg = values.reduce((a, b) => a + b) / values.length;
+  return (p.rating + avg) / 2;
+}
+
+Map<String, int> readStats(List<TextLine> lines) {
+  final out = <String, int>{};
+  for (final label in lines) {
+    for (final name in statNames) {
+      if (!label.text.toLowerCase().startsWith(name.toLowerCase())) continue;
+      var value = int.tryParse(label.text.substring(name.length).trim());
+      if (value == null) {
+        var nearest = double.infinity;
+        final box = label.boundingBox;
+        for (final other in lines) {
+          final n = int.tryParse(other.text.trim());
+          final gap = other.boundingBox.left - box.right;
+          if (n == null || gap < 0 || gap >= nearest) continue;
+          if ((other.boundingBox.center.dy - box.center.dy).abs() > box.height * 0.6) continue;
+          nearest = gap;
+          value = n;
+        }
+      }
+      if (value != null && value >= 30 && value <= 130) out[name] = value;
+    }
+  }
+  return out;
+}
+
 // كيجرب جميع التوزيعات وكيختار أحسن واحد
 (List<Player?>, int) lineup(String f, List<Player> squad) {
   final slots = formations[f]!;
@@ -104,7 +162,8 @@ int? penalty(Player p, String slot) {
           final cost = penalty(p, slots[i].$1);
           if (cost == null) continue;
           final next = mask | (1 << i);
-          final total = cur.$1 + 1000 + p.rating - cost;
+          final total = cur.$1 +
+              10000 + ((power(p, slots[i].$1) - cost) * 10).round();
           if (dp[next] == null || total > dp[next]!.$1) {
             dp[next] = (total, [...cur.$2]..[i] = p);
           }
@@ -141,7 +200,7 @@ Player? parse(RecognizedText result, String image) {
     }
   }
   if (name == null || position == null || rating == null) return null;
-  return Player(name, position, rating, image);
+  return Player(name, position, rating, image)..stats = readStats(lines);
 }
 
 class PlayerCard extends StatelessWidget {
@@ -259,8 +318,14 @@ class _HomeState extends State<Home> {
       setState(() {
         squad = (prefs.getStringList('squad') ?? []).map((s) {
           final v = s.split('|');
-          return Player(v[0], v[1], int.parse(v[2]), v.length > 3 ? v[3] : '',
+          final player = Player(v[0], v[1], int.parse(v[2]), v.length > 3 ? v[3] : '',
               v.length > 4 && v[4].isNotEmpty ? v[4].split(',') : null);
+          if (v.length > 5 && v[5].isNotEmpty) {
+            player.stats = {
+              for (final e in v[5].split(';')) e.split(':')[0]: int.parse(e.split(':')[1])
+            };
+          }
+          return player;
         }).toList();
       });
     });
@@ -281,15 +346,15 @@ class _HomeState extends State<Home> {
         'squad',
         squad
             .map((p) =>
-                '${p.name}|${p.position}|${p.rating}|${p.image}|${p.extra.join(',')}')
+                '${p.name}|${p.position}|${p.rating}|${p.image}|${p.extra.join(',')}|${p.stats.entries.map((e) => '${e.key}:${e.value}').join(';')}')
             .toList());
   }
 
   Future<void> scan() async {
     await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
-final images = await ImagePicker().pickMultiImage();
-await SystemChrome.setPreferredOrientations(
-    [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+    final images = await ImagePicker().pickMultiImage();
+    await SystemChrome.setPreferredOrientations(
+        [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
     if (images.isEmpty) return;
     setState(() => busy = true);
     final reader = TextRecognizer(script: TextRecognitionScript.latin);
@@ -299,9 +364,16 @@ await SystemChrome.setPreferredOrientations(
       final p = parse(r, img.path);
       if (p == null) {
         failed++;
-      } else if (!squad.any((s) => s.key == p.key && s.rating == p.rating)) {
-        squad.add(p);
-        added++;
+      } else {
+        final old = squad.where((s) => s.key == p.key && s.rating == p.rating);
+        if (old.isEmpty) {
+          squad.add(p);
+          added++;
+        } else {
+          // إعادة المسح كتحدث القدرات والتصويرة
+          old.first.stats = p.stats;
+          old.first.image = p.image;
+        }
       }
     }
     await reader.close();
@@ -338,6 +410,10 @@ await SystemChrome.setPreferredOrientations(
                 items: [for (final k in similar.keys) DropdownMenuItem(value: k, child: Text(k))],
                 onChanged: (v) => update(() => pos = v!),
               ),
+              Text(
+                  tr('القدرات المقروءة: ${p?.stats.length ?? 0}/14',
+                      'Stats lues : ${p?.stats.length ?? 0}/14',
+                      'Stats read: ${p?.stats.length ?? 0}/14')),
               Text(tr('مراكز أخرى يقدر يلعب فيها', 'Autres postes possibles', 'Other positions')),
               Wrap(spacing: 4, children: [
                 for (final k in similar.keys.where((k) => k != pos))
@@ -460,7 +536,7 @@ await SystemChrome.setPreferredOrientations(
                 child: Stack(fit: StackFit.expand, children: [
                   for (final (i, s) in formations[formation]!.indexed)
                     Align(
-                      alignment: Alignment(-s.$3, s.$2),
+          alignment: Alignment(-s.$3, s.$2),
                       child: GestureDetector(
                         onTap: team[i] == null ? null : () => edit(team[i]),
                         child: PlayerCard(s.$1, team[i],
@@ -584,4 +660,4 @@ await SystemChrome.setPreferredOrientations(
       ),
     );
   }
-} 
+}
