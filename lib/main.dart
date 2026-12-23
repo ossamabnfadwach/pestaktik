@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'ui.dart';
+import 'multi_card.dart';
 
 const bg = Color(0xFF070E1F), panel = Color(0xFF111C36);
 const gold = Color(0xFFD9B66F), blue = Color(0xFF3563F2);
@@ -182,9 +183,8 @@ int strength(List<Player?> team) {
   if (list.isEmpty) return 0;
   return (list.fold(0, (s, p) => s + p.rating) / list.length).round();
 }
-
-Player? parse(RecognizedText result, String image) {
-  final lines = [for (final b in result.blocks) ...b.lines];
+Player? parse(List<TextLine> found, String image) {
+  final lines = [...found];
   lines.sort((a, b) => b.boundingBox.height.compareTo(a.boundingBox.height));
   final word = RegExp(r"^\p{L}[\p{L} .'-]{2,}$", unicode: true);
   String? name, position;
@@ -362,7 +362,8 @@ class _HomeState extends State<Home> {
     var added = 0, failed = 0;
     for (final img in images) {
       final r = await reader.processImage(InputImage.fromFilePath(img.path));
-      final p = parse(r, img.path);
+      for (final card in splitCards(r)) {
+final p = parse(card, img.path);
       if (p == null) {
         failed++;
       } else {
@@ -376,6 +377,7 @@ class _HomeState extends State<Home> {
           old.first.image = p.image;
         }
       }
+    }
     }
     await reader.close();
     busy = false;
