@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 const bg = Color(0xFF070E1F), panel = Color(0xFF111C36);
 const gold = Color(0xFFD9B66F), blue = Color(0xFF3563F2);
+const good = Color(0xFF3DDC84), warn = Color(0xFFFF9F43);
 
 final lang = ValueNotifier<String>('ar');
 String tr(String ar, String fr, String en) =>
@@ -35,9 +36,12 @@ void main() {
 }
 
 class Player {
-  Player(this.name, this.position, this.rating, [this.image = '']);
+  Player(this.name, this.position, this.rating,
+      [this.image = '', List<String>? extra])
+      : extra = extra ?? [];
   String name, position, image;
   int rating;
+  List<String> extra; // مراكز أخرى يقدر يلعب فيها
   String get key => name.toLowerCase().replaceAll('é', 'e');
 }
 
@@ -70,30 +74,50 @@ const formations = <String, List<(String, double, double)>>{
     ('AMF', 0, -0.35), ('RMF', 0.85, -0.35), ('CF', 0, -0.85)],
 };
 
+// null = ما يمكنش يلعب تما
+int? penalty(Player p, String slot) {
+  if (p.position == slot) return 0;
+  if (p.extra.contains(slot)) return 1;
+  if (similar[slot]!.contains(p.position)) return 6;
+  return null;
+}
+
+// كيجرب جميع التوزيعات وكيختار أحسن واحد
 (List<Player?>, int) lineup(String f, List<Player> squad) {
   final slots = formations[f]!;
-  final options = <(int, int, Player)>[];
-  for (var i = 0; i < slots.length; i++) {
-    for (final p in squad) {
-      if (p.position == slots[i].$1) {
-        options.add((p.rating, i, p));
-      } else if (similar[slots[i].$1]!.contains(p.position)) {
-        options.add((p.rating - 5, i, p));
+  final groups = <String, List<Player>>{};
+  for (final p in squad) {
+    (groups[p.key] ??= []).add(p);
+  }
+  final dp = List<(int, List<Player?>)?>.filled(2048, null);
+  dp[0] = (0, List<Player?>.filled(11, null));
+  for (final versions in groups.values) {
+    for (var mask = 2047; mask >= 0; mask--) {
+      final cur = dp[mask];
+      if (cur == null) continue;
+      for (var i = 0; i < 11; i++) {
+        if (mask & (1 << i) != 0) continue;
+        for (final p in versions) {
+          final cost = penalty(p, slots[i].$1);
+          if (cost == null) continue;
+          final next = mask | (1 << i);
+          final total = cur.$1 + 1000 + p.rating - cost;
+          if (dp[next] == null || total > dp[next]!.$1) {
+            dp[next] = (total, [...cur.$2]..[i] = p);
+          }
+        }
       }
     }
   }
-  options.sort((a, b) => b.$1.compareTo(a.$1));
-  final team = List<Player?>.filled(11, null);
-  final used = <String>{};
-  var total = 0;
-  for (final (score, i, p) in options) {
-    if (team[i] == null && !used.contains(p.key)) {
-      team[i] = p;
-      used.add(p.key);
-      total += 1000 + score;
-    }
-  }
-  return (team, total);
+  final top = dp.whereType<(int, List<Player?>)>()
+      .reduce((a, b) => b.$1 > a.$1 ? b : a);
+  return (top.$2, top.$1);
+}
+
+int strength(List<Player?> team) {
+  final list = team.whereType<Player>().toList();
+  if (list.isEmpty) return 0;
+  return (list.fold(0, (s, p) => s + p.rating) / list.length).round();
 }
 
 Player? parse(RecognizedText result, String image) {
@@ -109,7 +133,7 @@ Player? parse(RecognizedText result, String image) {
       rating ??= n;
     } else if (similar.containsKey(t)) {
       position ??= t;
-    } else if (word.hasMatch(t)) {
+    } else if (word.hasMatch(t) && !['Stats', 'FCB', 'FCE'].contains(t)) {
       name ??= t;
     }
   }
@@ -118,53 +142,98 @@ Player? parse(RecognizedText result, String image) {
 }
 
 class PlayerCard extends StatelessWidget {
-  const PlayerCard(this.position, this.player, {super.key});
-  final String position;
+  const PlayerCard(this.slot, this.player, {super.key, this.height = 74});
+  final String slot;
   final Player? player;
+  final double height;
 
   @override
   Widget build(BuildContext context) {
     final p = player;
-    const dark = TextStyle(color: bg, fontSize: 9, fontWeight: FontWeight.bold);
-    return Container(
-      width: 56,
-      height: 68,
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: p == null ? Colors.black45 : null,
-        gradient: p == null
-            ? null
-            : LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: p.rating >= 90
-                    ? const [Color(0xFFFFE7A8), gold]
-                    : const [Color(0xFF9CC4FF), blue]),
-        borderRadius: BorderRadius.circular(7),
-        border: Border.all(color: Colors.white38),
-      ),
-      child: p == null
-          ? Center(child: Text('+\n$position', textAlign: TextAlign.center))
-          : Column(children: [
-              Text('${p.rating} ${p.position}', style: dark, textDirection: TextDirection.ltr),
-              Expanded(
-                child: ClipRect(
-                  child: Transform.scale(
-                    scale: 2.4,
-                    alignment: const Alignment(-0.9, -0.9),
-                    child: Image.file(File(p.image),
-                        width: 56,
-                        fit: BoxFit.cover,
-                        alignment: Alignment.topLeft,
-                        errorBuilder: (_, __, ___) =>
-                            const Icon(Icons.person, color: bg, size: 16)),
+    const dark = TextStyle(color: bg, fontSize: 10, fontWeight: FontWeight.w900, height: 1.2);
+    final fit = p == null ? null : penalty(p, slot);
+    final edge = fit == null ? Colors.white38 : fit <= 1 ? good : warn;
+    return SizedBox(
+      width: height * 0.8,
+      height: height,
+      child: FittedBox(
+        child: Container(
+          width: 64,
+          height: 80,
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            color: p == null ? Colors.black38 : null,
+            gradient: p == null
+                ? null
+                : LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: p.rating >= 90
+                        ? const [Color(0xFFFFF0C2), gold]
+                        : const [Color(0xFFB9D4FF), Color(0xFF5C8BFF)]),
+            borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(8), bottom: Radius.circular(22)),
+            border: Border.all(color: edge, width: 2),
+          ),
+          child: p == null
+              ? Center(child: Text('+\n$slot', textAlign: TextAlign.center))
+              : Column(children: [
+                  Row(
+                    textDirection: TextDirection.ltr,
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      Text('${p.rating}', style: dark.copyWith(fontSize: 14)),
+                      Text(slot, style: dark),
+                    ],
                   ),
-                ),
-              ),
-              Text(p.name.split(' ').last, style: dark, maxLines: 1, overflow: TextOverflow.ellipsis),
-            ]),
+                  Expanded(
+                    child: ClipRect(
+                      child: Transform.scale(
+                        scale: 2.4,
+                        alignment: const Alignment(-0.9, -0.9),
+                        child: Image.file(File(p.image),
+                            width: 64,
+                            fit: BoxFit.cover,
+                            alignment: Alignment.topLeft,
+                            errorBuilder: (_, __, ___) =>
+                                const Icon(Icons.person, color: bg, size: 30)),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(6, 0, 6, 4),
+                    child: Text(p.name.split(' ').last,
+                        style: dark, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
+                ]),
+        ),
+      ),
     );
   }
+}
+
+class Pitch extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    final stripe = Paint();
+    for (var i = 0; i < 10; i++) {
+      stripe.color = i.isEven ? const Color(0xFF12573C) : const Color(0xFF156344);
+      canvas.drawRect(Rect.fromLTWH(i * w / 10, 0, w / 10 + 1, h), stripe);
+    }
+    final line = Paint()
+      ..color = Colors.white38
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    canvas.drawRect(Rect.fromLTWH(4, 4, w - 8, h - 8), line);
+    canvas.drawLine(Offset(w / 2, 4), Offset(w / 2, h - 4), line);
+    canvas.drawCircle(Offset(w / 2, h / 2), h * 0.15, line);
+    canvas.drawRect(Rect.fromLTWH(4, h * 0.22, w * 0.15, h * 0.56), line);
+    canvas.drawRect(Rect.fromLTWH(w * 0.85 - 4, h * 0.22, w * 0.15, h * 0.56), line);
+  }
+
+  @override
+  bool shouldRepaint(Pitch old) => false;
 }
 
 class Home extends StatefulWidget {
@@ -179,10 +248,6 @@ class _HomeState extends State<Home> {
   String? chosen;
   bool busy = false;
 
-  String get best => formations.keys.reduce(
-      (a, b) => lineup(b, squad).$2 > lineup(a, squad).$2 ? b : a);
-  String get formation => chosen ?? best;
-
   @override
   void initState() {
     super.initState();
@@ -191,7 +256,8 @@ class _HomeState extends State<Home> {
       setState(() {
         squad = (prefs.getStringList('squad') ?? []).map((s) {
           final v = s.split('|');
-          return Player(v[0], v[1], int.parse(v[2]), v.length > 3 ? v[3] : '');
+          return Player(v[0], v[1], int.parse(v[2]), v.length > 3 ? v[3] : '',
+              v.length > 4 && v[4].isNotEmpty ? v[4].split(',') : null);
         }).toList();
       });
     });
@@ -208,8 +274,12 @@ class _HomeState extends State<Home> {
     squad.sort((a, b) => b.rating.compareTo(a.rating));
     setState(() {});
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList('squad',
-        squad.map((p) => '${p.name}|${p.position}|${p.rating}|${p.image}').toList());
+    await prefs.setStringList(
+        'squad',
+        squad
+            .map((p) =>
+                '${p.name}|${p.position}|${p.rating}|${p.image}|${p.extra.join(',')}')
+            .toList());
   }
 
   Future<void> scan() async {
@@ -243,40 +313,65 @@ class _HomeState extends State<Home> {
     final name = TextEditingController(text: p?.name);
     final rating = TextEditingController(text: p?.rating.toString());
     var pos = p?.position ?? 'CF';
+    final extra = <String>{...?p?.extra};
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, update) => AlertDialog(
           scrollable: true,
-          content: Column(children: [
-            TextField(controller: name,
-                decoration: InputDecoration(labelText: tr('السمية', 'Nom', 'Name'))),
-            TextField(controller: rating, keyboardType: TextInputType.number,
-                decoration: InputDecoration(labelText: tr('التقييم', 'Note', 'Rating'))),
-            DropdownButton<String>(
-              value: pos,
-              isExpanded: true,
-              items: [for (final k in similar.keys) DropdownMenuItem(value: k, child: Text(k))],
-              onChanged: (v) => update(() => pos = v!),
-            ),
-          ]),
+          content: SizedBox(
+            width: 420,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextField(controller: name,
+                  decoration: InputDecoration(labelText: tr('السمية', 'Nom', 'Name'))),
+              TextField(controller: rating, keyboardType: TextInputType.number,
+                  decoration: InputDecoration(labelText: tr('التقييم', 'Note', 'Rating'))),
+              DropdownButton<String>(
+                value: pos,
+                isExpanded: true,
+                items: [for (final k in similar.keys) DropdownMenuItem(value: k, child: Text(k))],
+                onChanged: (v) => update(() => pos = v!),
+              ),
+              Text(tr('مراكز أخرى يقدر يلعب فيها', 'Autres postes possibles', 'Other positions')),
+              Wrap(spacing: 4, children: [
+                for (final k in similar.keys.where((k) => k != pos))
+                  FilterChip(
+                    label: Text(k),
+                    selected: extra.contains(k),
+                    onSelected: (on) => update(() => on ? extra.add(k) : extra.remove(k)),
+                  ),
+              ]),
+            ]),
+          ),
           actions: [
-            TextButton(
+            if (p != null)
+              TextButton(
+                  onPressed: () => Navigator.pop(c, false),
+                  child: Text(tr('مسح اللاعب', 'Supprimer', 'Delete'),
+                      style: const TextStyle(color: warn))),
+            FilledButton(
                 onPressed: () => Navigator.pop(c, true),
                 child: Text(tr('حفظ', 'Enregistrer', 'Save'))),
           ],
         ),
       ),
     );
+    if (ok == false && p != null) {
+      squad.remove(p);
+      await save();
+      return;
+    }
     final n = int.tryParse(rating.text);
     final clean = name.text.trim().replaceAll('|', '');
     if (ok != true || n == null || clean.isEmpty) return;
+    extra.remove(pos);
     if (p == null) {
-      squad.add(Player(clean, pos, n));
+      squad.add(Player(clean, pos, n, '', extra.toList()));
     } else {
       p.name = clean;
       p.position = pos;
       p.rating = n;
+      p.extra = extra.toList();
     }
     await save();
   }
@@ -287,38 +382,54 @@ class _HomeState extends State<Home> {
           style: FilledButton.styleFrom(
               backgroundColor: blue,
               foregroundColor: Colors.white,
-              minimumSize: const Size.fromHeight(48)),
+              minimumSize: const Size.fromHeight(50),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
           onPressed: tap,
           icon: Icon(icon),
           label: Text(text),
         ),
       );
 
+  Widget stat(String label, String value) => Expanded(
+        child: Container(
+          margin: const EdgeInsets.all(8),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+              color: panel,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: gold.withOpacity(0.4))),
+          child: Column(children: [
+            Text(value,
+                textDirection: TextDirection.ltr,
+                style: const TextStyle(fontSize: 26, color: gold, fontWeight: FontWeight.w900)),
+            Text(label),
+          ]),
+        ),
+      );
+
   Widget grid(List<Player> players) => Wrap(spacing: 8, runSpacing: 8, children: [
         for (final p in players)
-          GestureDetector(
-            onTap: () => edit(p),
-            onLongPress: () {
-              squad.remove(p);
-              save();
-            },
-            child: PlayerCard(p.position, p),
-          ),
+          GestureDetector(onTap: () => edit(p), child: PlayerCard(p.position, p)),
       ]);
 
   Widget page(List<Widget> children) =>
       ListView(key: ValueKey(tab), padding: const EdgeInsets.all(12), children: children);
 
-  Widget pitch() {
-    final team = lineup(formation, squad).$1;
+  Widget pitch(Map<String, (List<Player?>, int)> all, String best) {
+    final formation = chosen ?? best;
+    final team = all[formation]!.$1;
     return Row(children: [
-      SizedBox(
-        width: 140,
+      Container(
+        width: 150,
+        color: panel.withOpacity(0.5),
         child: ListView(padding: const EdgeInsets.all(8), children: [
+          Text('${tr('قوة الفريق', 'Force', 'Strength')}: ${strength(team)}',
+              style: const TextStyle(color: gold, fontSize: 16, fontWeight: FontWeight.bold)),
           Wrap(spacing: 4, children: [
             for (final f in [null, ...formations.keys])
               ChoiceChip(
-                label: Text(f ?? tr('تلقائي', 'Auto', 'Auto'),
+                label: Text(
+                    f == null ? tr('تلقائي', 'Auto', 'Auto') : f == best ? '★ $f' : f,
                     textDirection: f == null ? null : TextDirection.ltr),
                 selected: chosen == f,
                 onSelected: (_) => setState(() => chosen = f),
@@ -333,32 +444,26 @@ class _HomeState extends State<Home> {
       Expanded(
         child: Container(
           margin: const EdgeInsets.all(6),
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-              gradient: const LinearGradient(colors: [Color(0xFF0E3A2F), Color(0xFF1B5E45)]),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Colors.white38, width: 2)),
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(14)),
           child: Directionality(
             textDirection: TextDirection.ltr,
-            child: Stack(children: [
-              const Center(child: VerticalDivider(color: Colors.white30)),
-              Center(
-                child: Container(
-                  width: 90,
-                  height: 90,
-                  decoration: BoxDecoration(
-                      shape: BoxShape.circle, border: Border.all(color: Colors.white30)),
-                ),
+            child: LayoutBuilder(
+              builder: (_, box) => CustomPaint(
+                painter: Pitch(),
+                child: Stack(fit: StackFit.expand, children: [
+                  for (final (i, s) in formations[formation]!.indexed)
+                    Align(
+                      alignment: Alignment(-s.$3, s.$2),
+                      child: GestureDetector(
+                        onTap: team[i] == null ? null : () => edit(team[i]),
+                        child: PlayerCard(s.$1, team[i],
+                            height: (box.maxHeight * 0.22).clamp(50.0, 90.0)),
+                      ),
+                    ),
+                ]),
               ),
-              for (final (i, s) in formations[formation]!.indexed)
-                Align(
-                  alignment: Alignment(-s.$3, s.$2),
-                  child: GestureDetector(
-                    onTap: team[i] == null ? null : () => edit(team[i]),
-                    child: PlayerCard(s.$1, team[i]),
-                  ),
-                ),
-            ]),
+            ),
           ),
         ),
       ),
@@ -367,18 +472,20 @@ class _HomeState extends State<Home> {
 
   @override
   Widget build(BuildContext context) {
-    final filled = lineup(formation, squad).$1.whereType<Player>().length;
+    final all = {for (final f in formations.keys) f: lineup(f, squad)};
+    final best = all.keys.reduce((a, b) => all[b]!.$2 > all[a]!.$2 ? b : a);
+    final team = all[chosen ?? best]!.$1;
     final body = switch (tab) {
       0 => page([
           const Center(
               child: Text('PEStaktik',
                   textDirection: TextDirection.ltr,
-                  style: TextStyle(fontSize: 36, color: gold, fontWeight: FontWeight.bold))),
-          Center(
-              child: Text(tr(
-                  'اللاعبين: ${squad.length}  •  جاهزية الفريق: $filled/11',
-                  'Joueurs : ${squad.length}  •  Équipe prête : $filled/11',
-                  'Players: ${squad.length}  •  Team ready: $filled/11'))),
+                  style: TextStyle(fontSize: 36, color: gold, fontWeight: FontWeight.w900))),
+          Row(children: [
+            stat(tr('اللاعبين', 'Joueurs', 'Players'), '${squad.length}'),
+            stat(tr('التشكيلة', 'Équipe', 'Lineup'), '${team.whereType<Player>().length}/11'),
+            stat(tr('القوة', 'Force', 'Strength'), '${strength(team)}'),
+          ]),
           button(tr('ماسح البطاقات', 'Scanner de cartes', 'Card scanner'),
               Icons.document_scanner, () => setState(() => tab = 2)),
           button(tr('ابنِ تشكيلتك', 'Créer ta formation', 'Build your lineup'),
@@ -387,9 +494,9 @@ class _HomeState extends State<Home> {
       1 => page([
           button(tr('زيد لاعب بيدك', 'Ajouter un joueur', 'Add a player'),
               Icons.person_add, () => edit()),
-          Text(tr('ضغطة: تعديل  •  ضغطة طويلة: مسح',
-              'Appui : modifier  •  Appui long : supprimer',
-              'Tap: edit  •  Long press: delete')),
+          Text(tr('ضغط على اللاعب باش تعدلو أو تمسحو',
+              'Touchez un joueur pour le modifier ou le supprimer',
+              'Tap a player to edit or delete')),
           const SizedBox(height: 8),
           grid(squad),
         ]),
@@ -398,7 +505,7 @@ class _HomeState extends State<Home> {
               Icons.add_photo_alternate, scan),
           if (busy) const Center(child: CircularProgressIndicator()),
         ]),
-      3 => pitch(),
+      3 => pitch(all, best),
       _ => page([
           Text(tr('اللغة', 'Langue', 'Language'),
               style: const TextStyle(color: gold, fontSize: 18)),
@@ -416,9 +523,25 @@ class _HomeState extends State<Home> {
           ]),
           const SizedBox(height: 12),
           button(tr('مسح الفريق كامل', 'Supprimer toute l’équipe', 'Delete the whole team'),
-              Icons.delete_forever, () {
-            squad.clear();
-            save();
+              Icons.delete_forever, () async {
+            final yes = await showDialog<bool>(
+              context: context,
+              builder: (c) => AlertDialog(
+                content: Text(tr('واش متأكد؟', 'Vous êtes sûr ?', 'Are you sure?')),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(c, false),
+                      child: Text(tr('لا', 'Non', 'No'))),
+                  TextButton(
+                      onPressed: () => Navigator.pop(c, true),
+                      child: Text(tr('آه', 'Oui', 'Yes'))),
+                ],
+              ),
+            );
+            if (yes == true) {
+              squad.clear();
+              await save();
+            }
           }),
         ]),
     };
@@ -442,7 +565,9 @@ class _HomeState extends State<Home> {
                     onTap: () => setState(() => tab = i),
                     child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                       Icon(t.$1, color: tab == i ? gold : Colors.white54),
-                      Text(t.$2, style: TextStyle(fontSize: 10, color: tab == i ? gold : Colors.white54)),
+                      Text(t.$2,
+                          style: TextStyle(
+                              fontSize: 10, color: tab == i ? gold : Colors.white54)),
                     ]),
                   ),
                 ),
@@ -453,4 +578,4 @@ class _HomeState extends State<Home> {
       ),
     );
   }
-}
+} 
