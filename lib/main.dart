@@ -286,7 +286,10 @@ class _HomeState extends State<Home> {
   }
 
   Future<void> scan() async {
-    final images = await ImagePicker().pickMultiImage();
+    await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+final images = await ImagePicker().pickMultiImage();
+await SystemChrome.setPreferredOrientations(
+    [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
     if (images.isEmpty) return;
     setState(() => busy = true);
     final reader = TextRecognizer(script: TextRecognitionScript.latin);
