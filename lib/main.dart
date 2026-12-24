@@ -6,6 +6,7 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 import 'package:shared_preferences/shared_preferences.dart';
 import 'ui.dart';
 import 'multi_card.dart';
+import 'intro.dart';
 
 const bg = Color(0xFF070E1F), panel = Color(0xFF111C36);
 const gold = Color(0xFFD9B66F), blue = Color(0xFF3563F2);
@@ -33,7 +34,7 @@ void main() {
           textDirection: l == 'ar' ? TextDirection.rtl : TextDirection.ltr,
           child: child!),
     ),
-    home: const Home(),
+    home: const Gate(),
   ));
 }
 
