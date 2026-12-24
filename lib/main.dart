@@ -362,8 +362,8 @@ class _HomeState extends State<Home> {
     var added = 0, failed = 0;
     for (final img in images) {
       final r = await reader.processImage(InputImage.fromFilePath(img.path));
-      for (final card in splitCards(r)) {
-final p = parse(card, img.path);
+            for (final (card, file) in await cropCards(r, img.path)) {
+final p = parse(card, file);
       if (p == null) {
         failed++;
       } else {
